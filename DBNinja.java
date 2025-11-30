@@ -85,42 +85,41 @@ public final class DBNinja {
 		 * 
 		 */
 
-        try{
+        try {
             connect_to_db();
-            if(conn!=null){
-                // Inserting into order table
-                String orderSQL= "INSERT INTO ordertable ( customer_CustID, ordertable_OrderType, ordertable_OrderDateTime, ordertable_CustPrice, ordertable_BusPrice, ordertable_IsComplete) VALUES (?, ?, ?, ?, ?, ?)";
-                PreparedStatement pst= conn.prepareStatement(orderSQL, Statement.RETURN_GENERATED_KEYS);
-                if(o.getCustID()!=-1){
-                    pst.setInt(1,o.getCustID());
-                }
-                else{
-                    pst.setObject(1,null);
+            if(conn != null){
+                // 1. Insert into orders table
+                String orderSQLQuery = "INSERT INTO ordertable ( customer_CustID, ordertable_OrderType, ordertable_OrderDateTime, ordertable_CustPrice, ordertable_BusPrice, ordertable_IsComplete) VALUES (?, ?, ?, ?, ?, ?)";
+                PreparedStatement pst = conn.prepareStatement(orderSQLQuery, Statement.RETURN_GENERATED_KEYS);
+                if(o.getCustID() != -1){
+                    pst.setInt(1, o.getCustID());
+                } else {
+                    pst.setObject(1, null);
                 }
                 pst.setString(2, o.getOrderType());
                 pst.setString(3, o.getDate());
                 pst.setDouble(4, o.getCustPrice());
                 pst.setDouble(5, o.getBusPrice());
                 pst.setBoolean(6, o.getIsComplete());
-                int rowsAdded= pst.executeUpdate();
-                ResultSet generatedKeys= pst.getGeneratedKeys();
-                int generatedOrderID=-1;
-                if(generatedKeys.next()){
-                    generatedOrderID=generatedKeys.getInt(1);
+                int rowsAffected = pst.executeUpdate();
+
+                ResultSet generatedKeys = pst.getGeneratedKeys();
+                int generatedOrderID = -1;
+                if (generatedKeys.next()) {
+                    generatedOrderID = generatedKeys.getInt(1);
+                } else {
+                    throw new SQLException("Failed to retrieve generated OrderID.");
                 }
-                else{
-                    throw new SQLException("Failed to retrive generated OrderID");
-                }
-                // handle order type specific tables
-                String orderType= o.getOrderType();
-                switch (orderType.toLowerCase()){
+                // 2. Handle order type specific tables
+                String orderType = o.getOrderType();
+                switch (orderType.toLowerCase()) {
                     case "delivery":
-                        DeliveryOrder deliveryOrder= (DeliveryOrder) o;
-                        String deliverySQL="INSERT INTO delivery (ordertable_OrderID, delivery_HouseNum, delivery_Street, delivery_City, delivery_State, delivery_Zip, delivery_IsDelivered) VALUES (?, ?, ?, ?, ?, ?, ?)";
-                        pst= conn.prepareStatement(deliverySQL);
-                        String[] addressParts= deliveryOrder.getAddress().split("\t");
-                        if(addressParts.length!=5){
-                            throw new SQLException("Invalid address format for delivery order: " + deliveryOrder.getAddress());
+                        DeliveryOrder delivery = (DeliveryOrder) o;
+                        String deliverySQL = "INSERT INTO delivery (ordertable_OrderID, delivery_HouseNum, delivery_Street, delivery_City, delivery_State, delivery_Zip, delivery_IsDelivered) VALUES (?, ?, ?, ?, ?, ?, ?)";
+                        pst = conn.prepareStatement(deliverySQL);
+                        String[] addressParts = delivery.getAddress().split("\t");
+                        if (addressParts.length != 5) {
+                            throw new SQLException("Invalid address format for delivery order: " + delivery.getAddress());
                         }
                         pst.setInt(1, generatedOrderID);
                         pst.setString(2, addressParts[0]); // House number
@@ -128,10 +127,9 @@ public final class DBNinja {
                         pst.setString(4, addressParts[2]); // City
                         pst.setString(5, addressParts[3]); // State
                         pst.setString(6, addressParts[4]); // Zip
-                        pst.setBoolean(7, deliveryOrder.getIsComplete());
+                        pst.setBoolean(7, delivery.getIsComplete());
                         pst.executeUpdate();
                         break;
-
                     case "pickup":
                         String pickupSQL = "INSERT INTO pickup (ordertable_OrderID, pickup_IsPickedUp) VALUES (?, ?)";
                         pst = conn.prepareStatement(pickupSQL);
@@ -139,7 +137,6 @@ public final class DBNinja {
                         pst.setBoolean(2, false);
                         pst.executeUpdate();
                         break;
-
                     case "dinein":
                         DineinOrder dineIn = (DineinOrder) o;
                         String dineinSQL = "INSERT INTO dinein (ordertable_OrderID, dinein_TableNum) VALUES (?, ?)";
@@ -148,36 +145,40 @@ public final class DBNinja {
                         pst.setInt(2, dineIn.getTableNum());
                         pst.executeUpdate();
                         break;
-
                     default:
                         throw new SQLException("Unknown order type: " + orderType);
-
                 }
 
-                // add pizzaas and their details
-                for (Pizza p:o.getPizzaList()){
-                    addPizza(java.sql.Timestamp.valueOf(o.getDate()), generatedOrderID,p);
+                // 3. Add pizzas and their details
+                for (Pizza p : o.getPizzaList()) {
+                    addPizza(java.sql.Timestamp.valueOf(o.getDate()), generatedOrderID, p);
                 }
 
-                // add order discount
-                for(Discount d:o.getDiscountList()){
-                    String discontQuery="INSERT INTO order_discount (ordertable_OrderID, discount_DiscountID) VALUES (?, ?)";
-                    pst= conn.prepareStatement(discontQuery);
-                    pst.setInt(1, generatedOrderID);
-                    pst.setInt(2, d.getDiscountID());
-                    pst.executeUpdate();
+                // 4. Add order discounts
+                for (Discount d : o.getDiscountList()) {
+                    try {
+                        connect_to_db();
+                        String discountSQL = "INSERT INTO order_discount (ordertable_OrderID, discount_DiscountID) VALUES (?, ?)";
+                        pst = conn.prepareStatement(discountSQL);
+                        pst.setInt(1, generatedOrderID);
+                        pst.setInt(2, d.getDiscountID());
+                        pst.executeUpdate();
+                    } finally {
+                        if (conn != null) {
+                            conn.close();
+                        }
+                    }
+
                 }
-
-
             }
-        }
-        finally {
-            if(conn!=null){
+        } finally {
+            if (conn != null) {
                 conn.close();
             }
         }
+
 	}
-	
+
 	public static int addPizza(java.util.Date d, int orderID, Pizza p) throws SQLException, IOException
 	{
 		/*
@@ -191,12 +192,12 @@ public final class DBNinja {
 		 * This method returns the id of the pizza just added.
 		 * 
 		 */
-        try{
+        try {
             connect_to_db();
-            if(conn!=null){
-                // insert pizza data
-                String pizzaQuery = "INSERT INTO pizza (ordertable_OrderID, pizza_PizzaState, pizza_PizzaDate, pizza_CrustType, pizza_Size, pizza_CustPrice, pizza_BusPrice) VALUES (?, ?, ?, ?, ?, ?, ?)";
-                PreparedStatement pst= conn.prepareStatement(pizzaQuery);
+            if(conn != null){
+                // 1. Insert pizza details
+                String pizzaSQLQuery = "INSERT INTO pizza (ordertable_OrderID, pizza_PizzaState, pizza_PizzaDate, pizza_CrustType, pizza_Size, pizza_CustPrice, pizza_BusPrice) VALUES (?, ?, ?, ?, ?, ?, ?)";
+                PreparedStatement pst = conn.prepareStatement(pizzaSQLQuery, Statement.RETURN_GENERATED_KEYS);
                 pst.setInt(1, orderID);
                 pst.setString(2, p.getPizzaState());
                 pst.setString(3, p.getPizzaDate());
@@ -205,33 +206,41 @@ public final class DBNinja {
                 pst.setDouble(6, p.getCustPrice());
                 pst.setDouble(7, p.getBusPrice());
                 pst.executeUpdate();
-                ResultSet generatedKeys= pst.getGeneratedKeys();
-                int generatedPizzaID= -1;
-                if(generatedKeys.next()){
-                    generatedPizzaID= generatedKeys.getInt(1);
+
+                ResultSet generatedKeys = pst.getGeneratedKeys();
+                int generatedPizzaID = -1;
+                if (generatedKeys.next()) {
+                    generatedPizzaID = generatedKeys.getInt(1); // Retrieve the generated key
+                } else {
+                    throw new SQLException("Failed to retrieve generated OrderID.");
                 }
-                else{
-                    throw new SQLException("Failed to retrive generated PizzaID");
-                }
-                // add topping for this pizza
-                for(Topping t:p.getToppings()){
-                    String size=p.getSize();
-                    boolean isDouble= t.getDoubled();
-                    try{
-                        String toppingQuery="INSERT INTO pizza_topping (pizza_PizzaID, topping_TopID, pizza_topping_IsDouble) VALUES (?, ?, ?)";
-                        pst=conn.prepareStatement(toppingQuery);
-                        pst.setInt(1, generatedPizzaID);
-                        pst.setInt(2, t.getTopID());
-                        pst.setBoolean(3, isDouble);
-                        pst.executeUpdate();
-                    } catch (SQLException e) {
-                        throw new SQLException("Failed to add topping to Pizza");
+
+                // 2. Add toppings for this pizza
+                for (Topping t : p.getToppings()) {
+                    String size = p.getSize();
+                    boolean isDouble = t.getDoubled();
+                    try {
+                        connect_to_db();
+                        if(conn != null){
+                            String toppingSQL = "INSERT INTO pizza_topping (pizza_PizzaID, topping_TopID, pizza_topping_IsDouble) VALUES (?, ?, ?)";
+                            pst = conn.prepareStatement(toppingSQL);
+                            pst.setInt(1, generatedPizzaID);
+                            pst.setInt(2, t.getTopID());
+                            pst.setBoolean(3, isDouble);
+                            pst.executeUpdate();
+
+                        }
+                    } finally {
+                        if (conn != null) {
+                            conn.close();
+                        }
                     }
-                    double toppingAmt=0;
-                    Topping topping= findToppingByName(t.getTopName());
+                    double toppingAmt = 0;
+                    Topping topping = findToppingByName(t.getTopName());
                     switch (size){
                         case "Large":
-                            toppingAmt= topping.getLgAMT();
+                            toppingAmt = topping.getLgAMT();
+                            break;
                         case "Medium":
                             toppingAmt = topping.getMedAMT();
                             break;
@@ -244,35 +253,35 @@ public final class DBNinja {
                         default:
                             toppingAmt = 1;
                     }
-
-                    double quantity= Math.ceil(toppingAmt)*(isDouble ? -2:-1);
-                    addToInventory(t.getTopID(),quantity);
+                    double qty = Math.ceil(toppingAmt) * (isDouble ? -2 : -1);
+                    addToInventory(t.getTopID(), qty);
                 }
 
+                // 3. Add pizza discounts
+                for (Discount di : p.getDiscounts()) {
+                    try {
+                        connect_to_db();
+                        if(conn != null){
+                            String discountSQL = "INSERT INTO pizza_discount (pizza_PizzaID, discount_DiscountID) VALUES (?, ?)";
+                            pst = conn.prepareStatement(discountSQL);
+                            pst.setInt(1, generatedPizzaID);
+                            pst.setInt(2, di.getDiscountID());
+                            pst.executeUpdate();
+                        }
+                    } finally {
+                        if (conn != null) {
+                            conn.close();
+                        }
+                    }
 
-                //add pizza discount
-                for(Discount di: p.getDiscounts()){
-                    try{
-                        String discountQuery="INSERT INTO pizza_discount (pizza_PizzaID, discount_DiscountID) VALUES (?, ?)";
-                        pst = conn.prepareStatement(discountQuery);
-                        pst.setInt(1, generatedPizzaID);
-                        pst.setInt(2, di.getDiscountID());
-                        pst.executeUpdate();
-                    }
-                    catch (SQLException e) {
-                        throw new SQLException("Failed to add discounts");
-                    }
                 }
             }
-
-        }finally {
-            if(conn!=null){
+        } finally {
+            if(conn != null){
                 conn.close();
             }
         }
-
-        return  p.getPizzaID();
-		//return -1;
+        return p.getPizzaID();
 	}
 	
 	public static int addCustomer(Customer c) throws SQLException, IOException
@@ -285,13 +294,13 @@ public final class DBNinja {
          try {
              connect_to_db();
              if(conn != null) {
-                 String sql = "INSERT INTO customer (customer_FName, customer_LName, customer_PhoneNum) VALUES ( ?, ?, ?)";
-                 PreparedStatement pstmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
-                 pstmt.setString(1, c.getFName());
-                 pstmt.setString(2, c.getLName());
-                 pstmt.setString(3, c.getPhone());
-                 pstmt.executeUpdate();
-                 ResultSet generatedKeys = pstmt.getGeneratedKeys();
+                 String addCustQuery = "INSERT INTO customer (customer_FName, customer_LName, customer_PhoneNum) VALUES ( ?, ?, ?)";
+                 PreparedStatement pst = conn.prepareStatement(addCustQuery, Statement.RETURN_GENERATED_KEYS);
+                 pst.setString(1, c.getFName());
+                 pst.setString(2, c.getLName());
+                 pst.setString(3, c.getPhone());
+                 pst.executeUpdate();
+                 ResultSet generatedKeys = pst.getGeneratedKeys();
 
                  if (generatedKeys.next()) {
                      generatedCustID = generatedKeys.getInt(1); // Retrieve the generated key
@@ -307,7 +316,7 @@ public final class DBNinja {
          }
 //		return -1;
          return generatedCustID;
-		 //return -1;
+
 	}
 
 	public static void completeOrder(int OrderID, order_state newState ) throws SQLException, IOException
@@ -322,53 +331,50 @@ public final class DBNinja {
 		 * FOR newState = PICKEDUP: mark the pickup status
 		 * 
 		 */
-            try{
-                connect_to_db();
-                if(conn!=null){
-                    PreparedStatement pstmOrder=null;
-                    PreparedStatement pstmPizza=null;
-                    PreparedStatement pstmDelivery=null;
-                    PreparedStatement pstmPickup=null;
-                    switch (newState){
-                        case PREPARED:
-                            // mark the order as complete
-                            String orderSQL="UPDATE ordertable SET ordertable_IsComplete = 1 WHERE ordertable_OrderID = ?";
-                            pstmOrder=conn.prepareStatement(orderSQL);
-                            pstmOrder.setInt(1, OrderID);
-                            pstmOrder.executeUpdate();
+        try {
+            connect_to_db();
+            if (conn != null) {
 
-                            //mark the piizas in the order as complete
-                            String pizzaSQL = "UPDATE pizza SET pizza_PizzaState = 'Completed' WHERE ordertable_OrderID = ?";
-                            pstmPizza = conn.prepareStatement(pizzaSQL);
-                            pstmPizza.setInt(1, OrderID);
-                            pstmPizza.executeUpdate();
-                            break;
+                PreparedStatement pstOrder = null;
+                PreparedStatement pstPizza = null;
+                PreparedStatement pstDelivery = null;
+                PreparedStatement pstPickup = null;
 
-                        case DELIVERED:
-                            // Update delivery status
-                            String deliverySQL = "UPDATE delivery SET delivery_IsDelivered = true WHERE ordertable_OrderID = ?";
-                            pstmDelivery = conn.prepareStatement(deliverySQL);
-                            pstmDelivery.setInt(1, OrderID);
-                            pstmDelivery.executeUpdate();
-                            break;
+                switch (newState) {
+                    case PREPARED:
+                        // Mark the order as complete
+                        String orderSQLQuery = "UPDATE ordertable SET ordertable_IsComplete = 1 WHERE ordertable_OrderID = ?";
+                        pstOrder = conn.prepareStatement(orderSQLQuery);
+                        pstOrder.setInt(1, OrderID);
+                        pstOrder.executeUpdate();
 
-                        case PICKEDUP:
-                            // Update pickup status
-                            String pickupSQL = "UPDATE pickup SET pickup_IsPickedUp = 1 WHERE ordertable_OrderID = ?";
-                            pstmPickup = conn.prepareStatement(pickupSQL);
-                            pstmPickup.setInt(1, OrderID);
-                            pstmPickup.executeUpdate();
-                            break;
-
-                        default: throw new IllegalArgumentException("Invalid order state: "+ newState);
-                    }
+                        // Mark all pizzas in the order as complete
+                        String pizzaQuery = "UPDATE pizza SET pizza_PizzaState = 'Completed' WHERE ordertable_OrderID = ?";
+                        pstPizza = conn.prepareStatement(pizzaQuery);
+                        pstPizza.setInt(1, OrderID);
+                        pstPizza.executeUpdate();
+                        break;
+                    case DELIVERED:
+                        // Update delivery status
+                        String deliveryQuery = "UPDATE delivery SET delivery_IsDelivered = true WHERE ordertable_OrderID = ?";
+                        pstDelivery = conn.prepareStatement(deliveryQuery);
+                        pstDelivery.setInt(1, OrderID);
+                        pstDelivery.executeUpdate();
+                        break;
+                    case PICKEDUP:
+                        // Update pickup status
+                        String pickupSQL = "UPDATE pickup SET pickup_IsPickedUp = 1 WHERE ordertable_OrderID = ?";
+                        pstPickup = conn.prepareStatement(pickupSQL);
+                        pstPickup.setInt(1, OrderID);
+                        pstPickup.executeUpdate();
+                        break;
+                    default:
+                        throw new IllegalArgumentException("Invalid order state: " + newState);
                 }
             }
-            finally {
-                if(conn!=null){
-                    conn.close();
-                }
-            }
+        } finally {
+            conn.close();
+        }
 
 
 	}
@@ -391,116 +397,126 @@ public final class DBNinja {
 	 * Don't forget to order the data according to their order sequence, ie, order 1, order 2, etc.
 	 *
 	 */
-		//return null;
-        ArrayList<Order> orders= new ArrayList<>();
+         ArrayList<Order> orders = new ArrayList<>();
 
-     try{
-         connect_to_db();
-         if(conn!=null){
-             String query = "SELECT ordertable_OrderID, customer_CustID, ordertable_OrderType, ordertable_OrderDateTime, ROUND(ordertable_CustPrice,2) AS ordertable_CustPrice, ROUND(ordertable_BusPrice, 2) AS ordertable_BusPrice, ordertable_IsComplete FROM ordertable WHERE " +
-                     "CASE " +
-                     "WHEN ? = 1 THEN ordertable_IsComplete = 0 " +
-                     "WHEN ? = 2 THEN ordertable_IsComplete = 1 " +
-                     "ELSE 1=1 " +
-                     "END " +
-                     "ORDER BY ordertable_OrderDateTime";
+         try {
+             //System.out.println("Printing status: "+ status);
+             connect_to_db();
+             if (conn != null) {
+                 String orderQuery = "SELECT ordertable_OrderID, customer_CustID, ordertable_OrderType, ordertable_OrderDateTime, ROUND(ordertable_CustPrice,2) AS ordertable_CustPrice, ROUND(ordertable_BusPrice, 2) AS ordertable_BusPrice, ordertable_IsComplete FROM ordertable WHERE " +
+                         "CASE " +
+                         "WHEN ? = 1 THEN ordertable_IsComplete = 0 " +
+                         "WHEN ? = 2 THEN ordertable_IsComplete = 1 " +
+                         "ELSE 1=1 " +
+                         "END " +
+                         "ORDER BY ordertable_OrderID";
+                 PreparedStatement pst = conn.prepareStatement(orderQuery);
+                 pst.setInt(1, status);
+                 pst.setInt(2, status);
+                 ResultSet rs = pst.executeQuery();
 
-             PreparedStatement pstm= conn.prepareStatement(query);
-             pstm.setInt(1, status);
-             pstm.setInt(2, status);
-             ResultSet rs = pstm.executeQuery();
-             while(rs.next()){
-                 int orderId = rs.getInt("ordertable_OrderID");
-                 int custId = rs.getInt("customer_CustID");
-                 String orderType = rs.getString("ordertable_OrderType");
-                 String date = rs.getString("ordertable_OrderDateTime");
-                 double custPrice = rs.getDouble("ordertable_CustPrice");
-                 double busPrice = rs.getDouble("ordertable_BusPrice");
-                 boolean isComplete = rs.getBoolean("ordertable_IsComplete");
-                 Order order=null;
+                 while (rs.next()) {
+                     int orderId = rs.getInt("ordertable_OrderID");
+                     int custId = rs.getInt("customer_CustID");
+                     String orderType = rs.getString("ordertable_OrderType");
+                     String date = rs.getString("ordertable_OrderDateTime");
+                     double custPrice = rs.getDouble("ordertable_CustPrice");
+                     double busPrice = rs.getDouble("ordertable_BusPrice");
+                     boolean isComplete = rs.getBoolean("ordertable_IsComplete");
 
-                 //create apporpriate order type based on orderType
-                 switch (orderType){
-                     case "delivery":
-                         try{
-                             String deliQuery= "SELECT * FROM delivery WHERE ordertable_OrderID = ?";
-                             PreparedStatement pstDeli= conn.prepareStatement(deliQuery);
-                             pstDeli.setInt(1,orderId);
-                             ResultSet rsDeli= pstDeli.executeQuery();
-                             if(rsDeli.next()){
-                                     String HouseNum = rsDeli.getString("delivery_HouseNum");
-                                     String Street = rsDeli.getString("delivery_Street");
-                                     String City = rsDeli.getString("delivery_City");
-                                     String State = rsDeli.getString("delivery_State");
-                                     String Zip = rsDeli.getString("delivery_Zip");
-                                     boolean isDelivered = rsDeli.getBoolean("delivery_IsDelivered");
+                     Order order = null;
+
+                     // Create appropriate order type based on orderType
+                     switch (orderType) {
+                         case "delivery":
+                             try {
+                                 connect_to_db();
+                                 String queryDel = "SELECT * FROM delivery WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstDel = conn.prepareStatement(queryDel);
+                                 pstDel.setInt(1, orderId);
+                                 ResultSet rsDel = pstDel.executeQuery();
+                                 if(rsDel.next()) {
+                                     String HouseNum = rsDel.getString("delivery_HouseNum");
+                                     String Street = rsDel.getString("delivery_Street");
+                                     String City = rsDel.getString("delivery_City");
+                                     String State = rsDel.getString("delivery_State");
+                                     String Zip = rsDel.getString("delivery_Zip");
+                                     boolean isDelivered = rsDel.getBoolean("delivery_IsDelivered");
                                      String address = HouseNum + "\t" + Street + "\t" + City + "\t" + State + "\t" + Zip;
                                      order =
                                              new DeliveryOrder(orderId, custId, date, custPrice, busPrice, isComplete, isDelivered, address);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
                              }
-                         } catch (SQLException e) {
-                             throw new SQLException("Failed to create delivery order");
-                         }
-                         break;
-                     case "dinein":
-                         try{
-                             String queryDinein = "SELECT * FROM dinein WHERE ordertable_OrderID = ?";
-                             PreparedStatement pstmtDinein = conn.prepareStatement(queryDinein);
-                             pstmtDinein.setInt(1, orderId);
-                             ResultSet rsDinein = pstmtDinein.executeQuery();
-                             if(rsDinein.next()) {
-                                 int tableNum = rsDinein.getInt("dinein_TableNum");
-                                 order =
-                                         new DineinOrder(orderId, custId, date, custPrice, busPrice, isComplete, tableNum);
+                             break;
+
+                         case "dinein":
+                             try {
+                                 connect_to_db();
+                                 String dineInQuery = "SELECT * FROM dinein WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstDinein = conn.prepareStatement(dineInQuery);
+                                 pstDinein.setInt(1, orderId);
+                                 ResultSet rsDinein = pstDinein.executeQuery();
+                                 if(rsDinein.next()) {
+                                     int tableNum = rsDinein.getInt("dinein_TableNum");
+                                     order =
+                                             new DineinOrder(orderId, custId, date, custPrice, busPrice, isComplete, tableNum);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
                              }
-                         } catch (SQLException e) {
-                             throw new SQLException("Failed to create dinein order ");
-                         }
-                         break;
+                             break;
 
-                     case "pickup":
-                         try{
-                             String queryPickup = "SELECT * FROM pickup WHERE ordertable_OrderID = ?";
-                             PreparedStatement pstmtPickup = conn.prepareStatement(queryPickup);
-                             pstmtPickup.setInt(1, orderId);
-                             ResultSet rsPickup = pstmtPickup.executeQuery();
-                             if(rsPickup.next()) {
-                                 boolean isPickedUp = rsPickup.getBoolean("pickup_IsPickedUp");
-                                 order =
-                                         new PickupOrder(orderId, custId, date, custPrice, busPrice, isComplete, isPickedUp);
+                         case "pickup":
+                             try {
+                                 connect_to_db();
+                                 String pickupQuery = "SELECT * FROM pickup WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstPickup = conn.prepareStatement(pickupQuery);
+                                 pstPickup.setInt(1, orderId);
+                                 ResultSet rsPickup = pstPickup.executeQuery();
+                                 if(rsPickup.next()) {
+                                     boolean isPickedUp = rsPickup.getBoolean("pickup_IsPickedUp");
+                                     order =
+                                             new PickupOrder(orderId, custId, date, custPrice, busPrice,isPickedUp,isComplete);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
                              }
-                         }
-                         catch (SQLException e) {
-                             throw new SQLException("Failed to create pickup order");
-                         }
-                         break;
 
-                 }
+                             break;
+                     }
 
-                 if(order!=null){
-                     //add pizzas to the order
-                     ArrayList<Pizza> pizzas= getPizzas(order);
-                     order.setPizzaList(pizzas);
+                     if (order != null) {
+                         // Add pizzas to the order
+                         ArrayList<Pizza> pizzas = getPizzas(order);
+                         order.setPizzaList(pizzas);
 
-                     //add discount to the order
-                     ArrayList<Discount> discounts= getDiscounts(order);
-                     order.setDiscountList(discounts);
+                         // Add discounts to the order
+                         ArrayList<Discount> discounts = getDiscounts(order);
+                         order.setDiscountList(discounts);
 
-                     orders.add(order);
+                         orders.add(order);
+                     }
                  }
              }
-
-
+         } finally {
+             // Only try to close if connection exists
+             if (conn != null) {
+                 conn.close();
+             }
          }
-     }finally {
-         if(conn!=null){
-             conn.close();
-         }
-     }
-     return orders;
+
+         return orders;
 	}
-	
-	public static Order getLastOrder() throws SQLException, IOException 
+
+	public static Order getLastOrder() throws SQLException, IOException
 	{
 		/*
 		 * Query the database for the LAST order added
@@ -509,13 +525,13 @@ public final class DBNinja {
 		 */
 		 //return null;
 
-        Order order=null;
-        try{
-        connect_to_db();
+        Order order = null;
+        try {
+            connect_to_db();
             if (conn != null) {
-                String query = "SELECT * FROM ordertable ORDER BY ordertable_OrderID DESC LIMIT 1;";
-                PreparedStatement pstmt = conn.prepareStatement(query);
-                ResultSet rs = pstmt.executeQuery();
+                String orderQuery = "SELECT * FROM ordertable ORDER BY ordertable_OrderID DESC LIMIT 1;";
+                PreparedStatement pst = conn.prepareStatement(orderQuery);
+                ResultSet rs = pst.executeQuery();
 
                 if (rs.next()) {
                     int orderId = rs.getInt("ordertable_OrderID");
@@ -529,11 +545,11 @@ public final class DBNinja {
                     switch (orderType) {
                         case "delivery":
                             try {
-                                //connect_to_db();
-                                String queryDel = "SELECT * FROM delivery WHERE ordertable_OrderID = ?";
-                                PreparedStatement pstmtDel = conn.prepareStatement(queryDel);
-                                pstmtDel.setInt(1, orderId);
-                                ResultSet rsDel = pstmtDel.executeQuery();
+                                connect_to_db();
+                                String delQuery = "SELECT * FROM delivery WHERE ordertable_OrderID = ?";
+                                PreparedStatement pstDel = conn.prepareStatement(delQuery);
+                                pstDel.setInt(1, orderId);
+                                ResultSet rsDel = pstDel.executeQuery();
                                 if(rsDel.next()) {
                                     String HouseNum = rsDel.getString("delivery_HouseNum");
                                     String Street = rsDel.getString("delivery_Street");
@@ -543,48 +559,50 @@ public final class DBNinja {
                                     boolean isDelivered = rsDel.getBoolean("delivery_IsDelivered");
                                     String address = HouseNum + "\t" + Street + "\t" + City + "\t" + State + "\t" + Zip;
                                     order =
-                                            new DeliveryOrder(orderId, custId, date, custPrice, busPrice, isComplete, address, isDelivered);
+                                            new DeliveryOrder(orderId, custId, date, custPrice, busPrice, isComplete, isDelivered, address);
+                                }
+                            } finally {
+                                if(conn != null){
+                                    conn.close();
                                 }
                             }
-                            catch (SQLException e){
-                                throw  new SQLException("");
-                            }
-
                             break;
 
                         case "dinein":
                             try {
-                                //connect_to_db();
-                                String queryDinein = "SELECT * FROM dinein WHERE ordertable_OrderID = ?";
-                                PreparedStatement pstmtDinein = conn.prepareStatement(queryDinein);
-                                pstmtDinein.setInt(1, orderId);
-                                ResultSet rsDinein = pstmtDinein.executeQuery();
+                                connect_to_db();
+                                String dineInQuery = "SELECT * FROM dinein WHERE ordertable_OrderID = ?";
+                                PreparedStatement pstDinein = conn.prepareStatement(dineInQuery);
+                                pstDinein.setInt(1, orderId);
+                                ResultSet rsDinein = pstDinein.executeQuery();
                                 if(rsDinein.next()) {
                                     int tableNum = rsDinein.getInt("dinein_TableNum");
                                     order =
                                             new DineinOrder(orderId, custId, date, custPrice, busPrice, isComplete, tableNum);
                                 }
-                            }
-                            catch (SQLException e){
-                                throw  new SQLException("");
+                            } finally {
+                                if(conn != null){
+                                    conn.close();
+                                }
                             }
                             break;
 
                         case "pickup":
                             try {
-                                //connect_to_db();
-                                String queryPickup = "SELECT * FROM pickup WHERE ordertable_OrderID = ?";
-                                PreparedStatement pstmtPickup = conn.prepareStatement(queryPickup);
-                                pstmtPickup.setInt(1, orderId);
-                                ResultSet rsPickup = pstmtPickup.executeQuery();
+                                connect_to_db();
+                                String pickupQuery = "SELECT * FROM pickup WHERE ordertable_OrderID = ?";
+                                PreparedStatement pstPickup = conn.prepareStatement(pickupQuery);
+                                pstPickup.setInt(1, orderId);
+                                ResultSet rsPickup = pstPickup.executeQuery();
                                 if(rsPickup.next()) {
                                     boolean isPickedUp = rsPickup.getBoolean("pickup_IsPickedUp");
                                     order =
                                             new PickupOrder(orderId, custId, date, custPrice, busPrice, isComplete, isPickedUp);
                                 }
-                            }
-                            catch (SQLException e){
-                                throw  new SQLException("");
+                            } finally {
+                                if(conn != null){
+                                    conn.close();
+                                }
                             }
 
                             break;
@@ -598,13 +616,12 @@ public final class DBNinja {
                     order.setDiscountList(discounts);
                 }
             }
-        }
-        finally {
-            if(conn!=null){
+        } finally {
+            if (conn != null) {
                 conn.close();
             }
         }
-        return  order;
+        return order;
 	}
 
 	public static ArrayList<Order> getOrdersByDate(String date) throws SQLException, IOException
@@ -614,18 +631,130 @@ public final class DBNinja {
 		 * and return a list of those orders.
 		 *  
 		 */
-		 return null;
+         ArrayList<Order> orders = new ArrayList<>();
+         try {
+             connect_to_db();
+             if (conn != null) {
+                 String orderQuery = "SELECT * FROM ordertable WHERE DATE(ordertable_OrderDateTime) = ?";
+                 PreparedStatement pst = conn.prepareStatement(orderQuery);
+                 pst.setString(1, date);
+                 ResultSet rs = pst.executeQuery();
+                 while (rs.next()) {
+                     int orderId = rs.getInt("ordertable_OrderID");
+                     int custId = rs.getInt("customer_CustID");
+                     String orderType = rs.getString("ordertable_OrderType");
+                     String orderDateTime = rs.getString("ordertable_OrderDateTime");
+                     double custPrice = rs.getDouble("ordertable_CustPrice");
+                     double busPrice = rs.getDouble("ordertable_BusPrice");
+                     boolean isComplete = rs.getBoolean("ordertable_IsComplete");
+
+                     Order order = new Order(orderId, custId, orderType, orderDateTime, custPrice, busPrice, isComplete);
+                     switch (orderType) {
+                         case "delivery":
+                             try {
+                                 connect_to_db();
+                                 String delQuery = "SELECT * FROM delivery WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstDel = conn.prepareStatement(delQuery);
+                                 pstDel.setInt(1, orderId);
+                                 ResultSet rsDel = pstDel.executeQuery();
+                                 if(rsDel.next()) {
+                                     String HouseNum = rsDel.getString("delivery_HouseNum");
+                                     String Street = rsDel.getString("delivery_Street");
+                                     String City = rsDel.getString("delivery_City");
+                                     String State = rsDel.getString("delivery_State");
+                                     String Zip = rsDel.getString("delivery_Zip");
+                                     boolean isDelivered = rsDel.getBoolean("delivery_IsDelivered");
+                                     String address = HouseNum + "\t" + Street + "\t" + City + "\t" + State + "\t" + Zip;
+                                     order =
+                                             new DeliveryOrder(orderId, custId, date, custPrice, busPrice, isComplete, isDelivered, address);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
+                             }
+                             break;
+
+                         case "dinein":
+                             try {
+                                 connect_to_db();
+                                 String dineInQuery = "SELECT * FROM dinein WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstDinein = conn.prepareStatement(dineInQuery);
+                                 pstDinein.setInt(1, orderId);
+                                 ResultSet rsDinein = pstDinein.executeQuery();
+                                 if(rsDinein.next()) {
+                                     int tableNum = rsDinein.getInt("dinein_TableNum");
+                                     order =
+                                             new DineinOrder(orderId, custId, date, custPrice, busPrice, isComplete, tableNum);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
+                             }
+                             break;
+
+                         case "pickup":
+                             try {
+                                 connect_to_db();
+                                 String pickupQuery = "SELECT * FROM pickup WHERE ordertable_OrderID = ?";
+                                 PreparedStatement pstPickup = conn.prepareStatement(pickupQuery);
+                                 pstPickup.setInt(1, orderId);
+                                 ResultSet rsPickup = pstPickup.executeQuery();
+                                 if(rsPickup.next()) {
+                                     boolean isPickedUp = rsPickup.getBoolean("pickup_IsPickedUp");
+                                     order =
+                                             new PickupOrder(orderId, custId, date, custPrice, busPrice, isComplete, isPickedUp);
+                                 }
+                             } finally {
+                                 if(conn != null){
+                                     conn.close();
+                                 }
+                             }
+
+                             break;
+                     }
+                     ArrayList<Pizza> pizzas = getPizzas(order);
+                     order.setPizzaList(pizzas);
+
+                     // Add discounts to the order
+                     ArrayList<Discount> discounts = getDiscounts(order);
+                     order.setDiscountList(discounts);
+                     orders.add(order);
+                 }
+             }
+         } finally {
+             if (conn != null) {
+                 conn.close();
+             }
+         }
+         return orders;
 	}
 		
-	public static ArrayList<Discount> getDiscountList() throws SQLException, IOException 
-	{
-		/* 
-		 * Query the database for all the available discounts and 
-		 * return them in an arrayList of discounts ordered by discount name.
-		 * 
-		*/
-		return null;
-	}
+	public static ArrayList<Discount> getDiscountList() throws SQLException, IOException {
+        /*
+         * Query the database for all the available discounts and
+         * return them in an arrayList of discounts ordered by discount name.
+         *
+         */
+        //return  null;
+        ArrayList<Discount> discountsList = new ArrayList<>();
+        if(connect_to_db()) {  // Check if connection is successful
+            String discountsQuery = "SELECT * FROM discount ORDER BY discount_DiscountName";
+            Statement statement = conn.createStatement();
+            ResultSet rs = statement.executeQuery(discountsQuery);
+            while (rs.next()){
+                int ID = rs.getInt("discount_DiscountID");
+                String discountName = rs.getString("discount_DiscountName");
+                float amt = rs.getFloat("discount_Amount");
+                boolean isPercent = rs.getBoolean("discount_IsPercent");
+                Discount dis = new Discount(ID, discountName, amt, isPercent);
+                discountsList.add(dis);
+            }
+            conn.close();
+        }
+        return discountsList;
+    }
 
 	public static Discount findDiscountByName(String name) throws SQLException, IOException 
 	{
@@ -635,7 +764,28 @@ public final class DBNinja {
 		 * If it's not found....then return null
 		 *  
 		 */
-		 return null;
+        Discount discount = null;
+        try {
+            connect_to_db();
+            if (conn != null) {
+                String discountQuery = "SELECT * FROM discount WHERE discount_DiscountName = ?";
+                PreparedStatement pst = conn.prepareStatement(discountQuery);
+                pst.setString(1, name);
+                ResultSet rs = pst.executeQuery();
+                if (rs.next()) {
+                    int ID = rs.getInt("discount_DiscountID");
+                    String discountName = rs.getString("discount_DiscountName");
+                    float amt = rs.getFloat("discount_Amount");
+                    boolean isPercent = rs.getBoolean("discount_IsPercent");
+                    discount = new Discount(ID, discountName, amt, isPercent);
+                }
+            }
+        } finally {
+            if (conn != null) {
+                conn.close();
+            }
+        }
+        return discount;
 	}
 
 
@@ -650,9 +800,9 @@ public final class DBNinja {
         connect_to_db();
 
         if(connect_to_db()) {
-            String query = "SELECT * FROM customer ORDER BY customer_LName";
-            Statement stmt = conn.createStatement();
-            ResultSet rs = stmt.executeQuery(query);
+            String custListQuery = "SELECT * FROM customer ORDER BY customer_LName";
+            Statement statement = conn.createStatement();
+            ResultSet rs = statement.executeQuery(custListQuery);
 //			System.out.println(rs);
             while (rs.next()) {
                 int id = rs.getInt("customer_CustID");
@@ -665,7 +815,7 @@ public final class DBNinja {
             conn.close();
         }
         return customerList;
-		//return null;
+
 	}
 
 	public static Customer findCustomerByPhone(String phoneNumber)  throws SQLException, IOException 
@@ -676,7 +826,29 @@ public final class DBNinja {
 		 * If it's not found....then return null
 		 *  
 		 */
-		 return null;
+		 //return null;
+        Customer customer = null;
+        try {
+            connect_to_db();
+            if (conn != null) {
+                String custQuery = "SELECT * FROM customer WHERE customer_PhoneNum = ?";
+                PreparedStatement pst = conn.prepareStatement(custQuery);
+                pst.setString(1, phoneNumber);
+                ResultSet rs = pst.executeQuery();
+                if (rs.next()) {
+                    int id = rs.getInt("customer_CustID");
+                    String fName = rs.getString("customer_FName");
+                    String lName = rs.getString("customer_LName");
+                    String phone = rs.getString("customer_PhoneNum");
+                    customer = new Customer(id, fName, lName, phone);
+                }
+            }
+        } finally {
+            if (conn != null) {
+                conn.close();
+            }
+        }
+        return customer;
 	}
 
 	public static String getCustomerName(int CustID) throws SQLException, IOException 
@@ -749,7 +921,46 @@ public final class DBNinja {
 		 * Don't forget to order the data coming from the database appropriately.
 		 * 
 		 */
-		return null;
+		//return null;
+        ArrayList<Topping> toppingsList = new ArrayList<>();
+
+        // First check if we can connect to the database
+        if(!connect_to_db()) {
+            return toppingsList;  // Return empty list if connection fails
+        }
+
+        try {
+            String toppingsQuery = "SELECT topping_TopID, topping_TopName, topping_SmallAMT, topping_MedAMT, topping_LgAMT, topping_XLAMT, topping_CustPrice, topping_BusPrice, topping_MinINVT, topping_CurINVT FROM topping ORDER BY topping_TopName";
+            PreparedStatement pst = conn.prepareStatement(toppingsQuery);
+            ResultSet rs = pst.executeQuery();
+
+            while(rs.next()) {
+                int id = rs.getInt("topping_TopID");
+                String topName = rs.getString("topping_TopName");
+                float smallAMT = rs.getFloat("topping_SmallAMT");
+                float medAMT = rs.getFloat("topping_MedAMT");
+                float largeAMT = rs.getFloat("topping_LgAMT");
+                float xlAMT = rs.getFloat("topping_XLAMT");
+                float custPrice = rs.getFloat("topping_CustPrice");
+                float busPrice = rs.getFloat("topping_BusPrice");
+                int minINVT = rs.getInt("topping_MinINVT");
+                int curINVT = rs.getInt("topping_CurINVT");
+
+                Topping topping = new Topping(id, topName, smallAMT, medAMT, largeAMT, xlAMT, custPrice, busPrice, minINVT, curINVT);
+                toppingsList.add(topping);
+            }
+        } finally {
+            // Make sure we close the connection in a finally block
+            if(conn != null) {
+                try {
+                    conn.close();
+                } catch(SQLException e) {
+                    System.err.println("Error closing database connection: " + e.getMessage());
+                }
+            }
+        }
+
+        return toppingsList;
 	}
 
 	public static Topping findToppingByName(String name) throws SQLException, IOException 
@@ -760,7 +971,36 @@ public final class DBNinja {
 		 * If it's not found....then return null
 		 *  
 		 */
-		 return null;
+		 //return null;
+        Topping topping = null;
+        try {
+            connect_to_db();
+            if(conn != null) {
+                String toppingQuery = "SELECT topping_TopID, topping_TopName, topping_SmallAMT, topping_MedAMT, topping_LgAMT, topping_XLAMT, ROUND(topping_CustPrice, 2) AS topping_CustPrice, ROUND(topping_BusPrice,2 ) AS topping_BusPrice, topping_MinINVT, topping_CurINVT FROM topping WHERE topping_TopName = ?";
+                PreparedStatement pst = conn.prepareStatement(toppingQuery);
+                pst.setString(1, name);
+                ResultSet rs = pst.executeQuery();
+                while(rs.next()) {
+                    int id = rs.getInt("topping_TopID");
+                    String topName = rs.getString("topping_TopName");
+                    float smallAMT = rs.getFloat("topping_SmallAMT");
+                    float medAMT = rs.getFloat("topping_MedAMT");
+                    float largeAMT = rs.getFloat("topping_LgAMT");
+                    float xlAMT = rs.getFloat("topping_XLAMT");
+                    double custPrice = rs.getDouble("topping_CustPrice");
+                    double busPrice = rs.getDouble("topping_BusPrice");
+                    int minINVT = rs.getInt("topping_MinINVT");
+                    int curINVT = rs.getInt("topping_CurINVT");
+
+                    topping = new Topping(id, topName, smallAMT, medAMT, largeAMT, xlAMT, custPrice, busPrice, minINVT, curINVT);
+                }
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return topping;
 	}
 
 	public static ArrayList<Topping> getToppingsOnPizza(Pizza p) throws SQLException, IOException 
@@ -770,7 +1010,42 @@ public final class DBNinja {
 		 * The list can then be added to the Pizza object elsewhere in the
 		 */
 
-		return null;	
+		//return null;
+        ArrayList<Topping> toppings = new ArrayList<>();
+        try{
+            connect_to_db();
+            if(conn != null) {
+                String toppingQuery = "SELECT t.*, pt.pizza_topping_IsDouble " +
+                        "FROM pizza_topping pt " +
+                        "JOIN topping t ON pt.topping_TopID = t.topping_TopID " +
+                        "WHERE pt.pizza_PizzaID = ?";
+                PreparedStatement pst = conn.prepareStatement(toppingQuery);
+                pst.setInt(1, p.getPizzaID());
+                ResultSet rs = pst.executeQuery();
+                while(rs.next()) {
+                    int topID = rs.getInt("topping_TopID");
+                    String topName = rs.getString("topping_TopName");
+                    double smallAMT = rs.getDouble("topping_SmallAMT");
+                    double medAMT = rs.getDouble("topping_MedAMT");
+                    double lgAMT = rs.getDouble("topping_LgAMT");
+                    double xlAMT = rs.getDouble("topping_XLAMT");
+                    double custPrice = rs.getDouble("topping_CustPrice");
+                    double busPrice = rs.getDouble("topping_BusPrice");
+                    int minINVT = rs.getInt("topping_MinINVT");
+                    int curINVT = rs.getInt("topping_CurINVT");
+                    boolean isDouble = rs.getInt("pizza_topping_IsDouble") == 1;
+                    // Create a Topping object and set if it's doubled
+                    Topping topping = new Topping(topID, topName, smallAMT, medAMT, lgAMT, xlAMT, custPrice, busPrice, minINVT, curINVT);
+                    topping.setDoubled(isDouble);
+                    toppings.add(topping);
+                }
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return toppings;
 	}
 
 	public static void addToInventory(int toppingID, double quantity) throws SQLException, IOException 
@@ -779,6 +1054,20 @@ public final class DBNinja {
 		 * Updates the quantity of the topping in the database by the amount specified.
 		 * 
 		 * */
+        try{
+            connect_to_db();
+            if(conn != null) {
+                String updateQuery = "UPDATE topping SET topping_CurINVT = topping_CurINVT + ? WHERE topping_TopID = ?";
+                PreparedStatement pst = conn.prepareStatement(updateQuery);
+                pst.setDouble(1, quantity);
+                pst.setInt(2, toppingID);
+                pst.executeUpdate();
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
 	}
 	
 	
@@ -788,7 +1077,48 @@ public final class DBNinja {
 		 * Build an ArrayList of all the Pizzas associated with the Order.
 		 * 
 		 */
-		return null;
+		//return null;
+
+        connect_to_db();
+        ArrayList<Pizza> pizzasList = new ArrayList<>();
+
+        try {
+            String pizzaQuery = "SELECT pizza_PizzaID, pizza_Size, pizza_CrustType, pizza_PizzaState, pizza_PizzaDate, ROUND(pizza_CustPrice, 2) AS pizza_CustPrice, ROUND(pizza_BusPrice, 2) AS pizza_BusPrice, ordertable_OrderID FROM pizza WHERE ordertable_OrderID = ? ORDER BY pizza_PizzaID";
+            PreparedStatement pst = conn.prepareStatement(pizzaQuery);
+            pst.setInt(1, o.getOrderID());
+            ResultSet rs = pst.executeQuery();
+
+            while(rs.next()) {
+                int pizzaID = rs.getInt("pizza_PizzaID");
+                String size = rs.getString("pizza_Size");
+                String crustType = rs.getString("pizza_CrustType");
+                String pizzaState = rs.getString("pizza_PizzaState");
+                String pizzaDate = rs.getString("pizza_PizzaDate");
+                double custPrice = rs.getDouble("pizza_CustPrice");
+                double busPrice = rs.getDouble("pizza_BusPrice");
+
+                Pizza pizza = new Pizza(pizzaID, size, crustType, o.getOrderID(),
+                        pizzaState, pizzaDate, custPrice, busPrice);
+
+                // Add toppings to the pizza
+                ArrayList<Topping> toppings = getToppingsOnPizza(pizza);
+
+                pizza.setToppings(toppings);
+
+                // Add discounts to the pizza
+                ArrayList<Discount> discounts = getDiscounts(pizza);
+
+                pizza.setDiscounts(discounts);
+
+                pizzasList.add(pizza);
+            }
+
+            return pizzasList;
+
+        } finally {
+            conn.close();
+        }
+//		return null;
 	}
 
 	public static ArrayList<Discount> getDiscounts(Order o) throws SQLException, IOException 
@@ -798,7 +1128,38 @@ public final class DBNinja {
 		 * 
 		 */
 
-		return null;
+		//return null;
+        ArrayList<Discount> discountsList = new ArrayList<>();
+
+        try {
+            connect_to_db();
+            if(conn != null) {
+                String query = "SELECT d.* FROM discount d " +
+                        "JOIN order_discount od ON d.discount_DiscountID = od.discount_DiscountID " +
+                        "WHERE od.ordertable_OrderID = ? " +
+                        "ORDER BY d.discount_DiscountID";
+
+                PreparedStatement pst = conn.prepareStatement(query);
+                pst.setInt(1, o.getOrderID());
+                ResultSet rs = pst.executeQuery();
+
+                while (rs.next()) {
+                    int discountId = rs.getInt("discount_DiscountID");
+                    String discountName = rs.getString("discount_DiscountName");
+                    float amount = rs.getFloat("discount_Amount");
+                    boolean isPercent = rs.getBoolean("discount_IsPercent");
+
+                    Discount discount = new Discount(discountId, discountName, amount, isPercent);
+                    discountsList.add(discount);
+                }
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return discountsList;
+
 	}
 
 	public static ArrayList<Discount> getDiscounts(Pizza p) throws SQLException, IOException 
@@ -808,7 +1169,32 @@ public final class DBNinja {
 		 * 
 		 */
 	
-		return null;
+		//return null;
+        ArrayList<Discount> discountsList = new ArrayList<>();
+        try {
+            connect_to_db();
+            String query = "SELECT d.* " +
+                    "FROM pizza_discount pd " +
+                    "JOIN discount d ON pd.discount_DiscountID = d.discount_DiscountID " +
+                    "WHERE pd.pizza_PizzaID = ?";
+            PreparedStatement pst = conn.prepareStatement(query);
+            pst.setInt(1, p.getPizzaID());
+            ResultSet rs = pst.executeQuery();
+            while(rs.next()) {
+                int discountID = rs.getInt("discount_DiscountID");
+                String discountName = rs.getString("discount_DiscountName");
+                float amount = rs.getFloat("discount_Amount");
+                boolean isPercent = rs.getBoolean("discount_IsPercent");
+                Discount discount = new Discount(discountID, discountName, amount, isPercent);
+                discountsList.add(discount);
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return discountsList;
+
 	}
 
 	public static double getBaseCustPrice(String size, String crust) throws SQLException, IOException 
@@ -817,7 +1203,28 @@ public final class DBNinja {
 		 * Query the database fro the base customer price for that size and crust pizza.
 		 * 
 		*/
-		return 0.0;
+		//return 0.0;
+        double baseCustPrice = 0.0;
+//		System.out.println("Size: " + size);
+//		System.out.println("Crust: " + crust);
+        try {
+            connect_to_db();
+            if(conn != null) {
+                String basePriceQuery = "SELECT baseprice_CustPrice FROM baseprice WHERE baseprice_Size = ? AND baseprice_CrustType = ?";
+                PreparedStatement pst = conn.prepareStatement(basePriceQuery);
+                pst.setString(1, size);
+                pst.setString(2, crust);
+                ResultSet rs = pst.executeQuery();
+                if (rs.next()) {
+                    baseCustPrice =  rs.getDouble("baseprice_CustPrice");
+                }
+            }
+        }finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return baseCustPrice;
 	}
 
 	public static double getBaseBusPrice(String size, String crust) throws SQLException, IOException 
@@ -826,7 +1233,26 @@ public final class DBNinja {
 		 * Query the database fro the base business price for that size and crust pizza.
 		 * 
 		*/
-		return 0.0;
+		//return 0.0;
+        double baseBusPrice = 0.0;
+        try {
+            connect_to_db();
+            if(conn != null) {
+                String basePriceQuery = "SELECT baseprice_BusPrice FROM baseprice WHERE baseprice_Size = ? AND baseprice_CrustType = ?";
+                PreparedStatement pst = conn.prepareStatement(basePriceQuery);
+                pst.setString(1, size);
+                pst.setString(2, crust);
+                ResultSet rs = pst.executeQuery();
+                if (rs.next()) {
+                    baseBusPrice = rs.getDouble("baseprice_BusPrice");
+                }
+            }
+        }finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+        return baseBusPrice;
 	}
 
 	
@@ -845,6 +1271,29 @@ public final class DBNinja {
 		 * better.
 		 * 
 		 */
+        try {
+            connect_to_db();
+            String toppingReportQuery ="SELECT * FROM ToppingPopularity";
+            PreparedStatement pst = conn.prepareStatement(toppingReportQuery);
+            ResultSet rs = pst.executeQuery();
+
+            //Print Header
+            System.out.printf("%-19s %-15s\n", "Topping", "Topping Count");
+            System.out.printf("%-19s %-15s\n", "-------", "-------------");
+
+            //Print row
+            while (rs.next()) {
+                String toppingName = rs.getString("Topping");
+                int usedCount = rs.getInt("ToppingCount");
+
+                // Format and print the row
+                System.out.printf("%-19s %-15d\n", toppingName, usedCount);
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
 	}
 	
 	public static void printProfitByPizzaReport() throws SQLException, IOException 
@@ -862,25 +1311,75 @@ public final class DBNinja {
 		 * better.
 		 * 
 		 */
+
+        try {
+            connect_to_db();
+            String profitQuery ="SELECT * FROM ProfitByPizza";
+            PreparedStatement pst = conn.prepareStatement(profitQuery);
+            ResultSet rs = pst.executeQuery();
+
+            //Print Header
+            System.out.printf("%-19s %-19s %-19s %-19s\n", "Pizza Size", "Pizza Crust", "Profit", "Last Order Date");
+            System.out.printf("%-19s %-19s %-19s %-19s\n", "----------", "-----------", "------", "---------------");
+            //Print row
+            while (rs.next()) {
+                String Size = rs.getString("Size");
+                String Crust = rs.getString("Crust");
+                double Profit = rs.getDouble("Profit");
+                String OrderMonth = rs.getString("OrderMonth");
+
+                // Format and print the row
+                System.out.printf("%-19s %-19s %-19.2f %-19s\n", Size, Crust, Profit, OrderMonth);
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
 	}
 	
-	public static void printProfitByOrderTypeReport() throws SQLException, IOException
-	{
-		/*
-		 * Prints the ProfitByOrderType view. Remember that this view
-		 * needs to exist in your DB, so be sure you've run your createViews.sql
-		 * files on your testing DB if you haven't already.
-		 * 
-		 * The result should be readable and sorted as indicated in the prompt.
-		 *
-		 * HINT: You need to match the expected output EXACTLY....I would suggest
-		 * you look at the printf method (rather that the simple print of println).
-		 * It operates the same in Java as it does in C and will make your code
-		 * better.
-		 * 
-		 */
-	}
-	
+	public static void printProfitByOrderTypeReport() throws SQLException, IOException {
+        /*
+         * Prints the ProfitByOrderType view. Remember that this view
+         * needs to exist in your DB, so be sure you've run your createViews.sql
+         * files on your testing DB if you haven't already.
+         *
+         * The result should be readable and sorted as indicated in the prompt.
+         *
+         * HINT: You need to match the expected output EXACTLY....I would suggest
+         * you look at the printf method (rather that the simple print of println).
+         * It operates the same in Java as it does in C and will make your code
+         * better.
+         *
+         */
+
+
+        try {
+            connect_to_db();
+            String profitByOrderQuery ="SELECT * FROM ProfitByOrderType";
+            PreparedStatement pst = conn.prepareStatement(profitByOrderQuery);
+            ResultSet rs = pst.executeQuery();
+
+            //Print Header
+            System.out.printf("%-19s %-19s %-19s %-19s %-19s\n", "Customer Type", "Order Month", "Total Order Price", "Total Order Cost", "Profit");
+            System.out.printf("%-19s %-19s %-19s %-19s %-19s\n", "-------------", "-----------", "-----------------", "----------------", "------");
+            //Print row
+            while (rs.next()) {
+                String customerType = rs.getString("customerType");
+                String OrderMonth = rs.getString("OrderMonth");
+                double TotalOrderPrice = rs.getDouble("TotalOrderPrice");
+                double TotalOrderCost = rs.getDouble("TotalOrderCost");
+                double profit = rs.getDouble("Profit");
+
+                // Format and print the row
+                System.out.printf("%-19s %-19s %-19.2f %-19.2f %-19.2f\n", customerType == null ? "" : customerType, OrderMonth, TotalOrderPrice, TotalOrderCost, profit);
+            }
+        } finally {
+            if(conn != null) {
+                conn.close();
+            }
+        }
+    }
 	
 	
 	/*

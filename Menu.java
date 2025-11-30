@@ -6,7 +6,6 @@ import java.io.InputStreamReader;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 
 /*
  * This file is where the front end magic happens.  You should NOT make any changes to this file.
@@ -344,11 +343,11 @@ public class Menu {
 		String phone = reader.readLine();
 		
 		ArrayList<Customer> tempList = DBNinja.getCustomerList();
-        System.out.println("Customer List: "+ tempList);
+        //System.out.println("Customer List: "+ tempList);
 		int customerID = tempList.get(tempList.size()-1).getCustID() + 1;
 
 		Customer new_cust = new Customer(customerID, fName, lName, phone);
-        System.out.println("New customer object: "+ new_cust);
+        //System.out.println("New customer object: "+ new_cust);
 		cid = DBNinja.addCustomer(new_cust);
 
 		return cid;
@@ -365,6 +364,9 @@ public class Menu {
 		switch (ans) {
 			case "a": //all
 				currOrders = DBNinja.getOrders(3);
+                //System.out.println("Start");
+                //System.out.println("Printing current Orders: "+ currOrders);
+                //System.out.println("End");
 				for (Order o : currOrders) {
 					System.out.println(o);
 				}
@@ -500,10 +502,10 @@ public class Menu {
 
 		// select size
 		System.out.println("What size is the pizza?");
-		System.out.println("1."+DBNinja.size_s);
-		System.out.println("2."+DBNinja.size_m);
-		System.out.println("3."+DBNinja.size_l);
-		System.out.println("4."+DBNinja.size_xl);
+		System.out.println("1."+ DBNinja.size_s);
+		System.out.println("2."+ DBNinja.size_m);
+		System.out.println("3."+ DBNinja.size_l);
+		System.out.println("4."+ DBNinja.size_xl);
 		System.out.println("Enter the corresponding number: ");
 		int size_option = Integer.parseInt(reader.readLine());
 		String size = "";
@@ -519,10 +521,10 @@ public class Menu {
 
 		// select crust
 		System.out.println("What crust for this pizza?");
-		System.out.println("1."+DBNinja.crust_thin);
-		System.out.println("2."+DBNinja.crust_orig);
-		System.out.println("3."+DBNinja.crust_pan);
-		System.out.println("4."+DBNinja.crust_gf);
+		System.out.println("1."+ DBNinja.crust_thin);
+		System.out.println("2."+ DBNinja.crust_orig);
+		System.out.println("3."+ DBNinja.crust_pan);
+		System.out.println("4."+ DBNinja.crust_gf);
 		System.out.println("Enter the corresponding number: ");
 		int c_option = Integer.parseInt(reader.readLine());
 		String crust = "";
